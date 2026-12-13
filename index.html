@@ -347,13 +347,20 @@
     for(let i=0;i+4<=a.length;i++){ n++; if(recent.includes(a.slice(i,i+4))) hit++; }
     return n > 0 && hit / n > 0.6;
   }
+  const PAUSE_MS = 1800;   // 停頓幾毫秒算講完（想更寬就調大）
   function listenOnce(){
     return new Promise(done => {
-      let text = '', heard = false;
-      rec = new SR(); rec.lang='zh-TW'; rec.interimResults=true; rec.continuous=false;
+      // 欣爸講話中間的停頓不算講完：停超過 PAUSE_MS 才送出，避免話還沒講完就被搭話
+      let text = '', heard = false, lastChange = Date.now();
+      const t0 = Date.now();
+      rec = new SR(); rec.lang='zh-TW'; rec.interimResults=true; rec.continuous=true;
+      const tick = setInterval(() => {
+        const idle = Date.now() - lastChange;
+        if((text.trim() && idle > PAUSE_MS) || Date.now() - t0 > 60000){ try{ rec && rec.stop(); }catch(e){} }
+      }, 200);
       rec.onspeechstart = () => { heard = true; };
       rec.onresult = ev => {
-        text = Array.from(ev.results).map(r=>r[0].transcript).join(''); t.value = text;
+        text = Array.from(ev.results).map(r=>r[0].transcript).join(''); t.value = text; lastChange = Date.now();
         const b=$('badge'); b.className='listen'; b.textContent='● 聽到：'+text.slice(-18);   // 全螢幕也看得到它聽到什麼
       };
       rec.onerror = ev => {
@@ -361,11 +368,11 @@
         else if(ev.error!=='no-speech' && ev.error!=='aborted'){ add('err','麥克風：'+ev.error); showErr('麥克風 '+ev.error); }
       };
       rec.onend = () => {
-        rec = null;
+        clearInterval(tick); rec = null;
         if(heard && !text.trim() && micOn){ errMsg='沒聽清楚，請再說一次'; badge(); setTimeout(()=>{ errMsg=''; badge(); }, 2500); }
         done(text.trim());
       };
-      try{ rec.start(); }catch(e){ rec=null; done(''); }
+      try{ rec.start(); }catch(e){ clearInterval(tick); rec=null; done(''); }
     });
   }
   async function micLoop(){
