@@ -13,15 +13,17 @@
   #main{flex:1;display:flex;min-height:0}
   #side{flex:1;display:flex;flex-direction:column;min-width:0}
   #stage{width:var(--stage,66%);flex:none;background:#000;display:flex;align-items:center;justify-content:center;position:relative}
-  .cam{position:relative;width:100%;height:100%;display:none}
-  .cam.on{display:block}
+  .cam{position:absolute;inset:0;visibility:hidden}
+  .cam.on{visibility:visible}
   .cam video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
   .cam span{position:absolute;left:12px;bottom:10px;background:#0009;padding:4px 12px;border-radius:10px;font-size:16px}
   #hint{position:absolute;z-index:2;color:#889;font-size:16px}
   #size{width:110px;flex:none;padding:0;accent-color:#ffcf5c}
   @media(max-width:700px){#main{flex-direction:column-reverse}#stage{width:100%;height:45vh}}
-  #log{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
-  .m{max-width:80%;padding:10px 14px;border-radius:16px;line-height:1.5;white-space:pre-wrap}
+  #log{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:6px}
+  .m{max-width:90%;padding:6px 10px;border-radius:12px;line-height:1.45;white-space:pre-wrap;font-size:13px}
+  body.notext #side{display:none}
+  body.notext #stage{width:100%}
   .u{align-self:flex-end;background:#3557c9} .a{align-self:flex-start;background:#26304f}
   .sys{align-self:center;color:#9aa;font-size:13px} .err{align-self:center;color:#f99;font-size:13px}
   form{display:flex;gap:8px;padding:12px;background:#141c36}
@@ -40,6 +42,7 @@
     <button id="duoBtn" class="btn" type="button">對談</button>
     <button id="faceBtn" class="btn" type="button">開臉</button>
     <button id="voice" class="btn" type="button">聲音：開</button>
+    <button id="textBtn" class="btn" type="button">收字</button>
     <label style="display:flex;align-items:center;gap:4px;font-size:13px;color:#9aa">臉的寬度<input id="size" type="range" min="30" max="85" step="1" value="66"></label>
   </div>
 </header>
@@ -48,7 +51,7 @@
 <div id="log"></div>
 <form id="f">
   <button id="micBtn" type="button" class="btn" style="font-weight:400">麥克風</button>
-  <input id="t" placeholder="跟宙斯說話…" autocomplete="off">
+  <input id="t" placeholder="跟宙斯說話…（空白鍵＝麥克風）" autocomplete="off">
   <button>送出</button>
 </form>
 </div>
@@ -64,7 +67,7 @@
   const log = $('log'), t = $('t');
   const WHO = ['zeus','elena'];
   const P = { zeus:{name:'宙斯', hi:'欣爸，我是宙斯！今天要我幫什麼忙？'}, elena:{name:'艾琳娜', hi:'欣爸您好，我是艾琳娜！今天有什麼需要我幫忙的嗎？'} };
-  let history = [], speakOn = true, hasVoice = false, who = 'zeus', duoRun = 0;
+  let history = [], speakOn = true, hasVoice = false, who = 'zeus', duoRun = 0, faceMode = false, chain = 0;
   const sims = { zeus:null, elena:null };
   const API = 'https://script.google.com/macros/s/AKfycbzGunZ8lwnO9WmwBZqVe7YsDA-LOqfeb2hfNnPHEu2evYX7rVZNKQThVyxiWqHplyrBaA/exec';
   const ARGS = { status:[], chat:['history','who'], simliToken:['who'], tts:['text','who'] };
@@ -80,6 +83,14 @@
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   function add(cls, text){ const d=document.createElement('div'); d.className='m '+cls; d.textContent=text; log.appendChild(d); log.scrollTop=log.scrollHeight; return d; }
   const faceOn = () => !!(sims.zeus || sims.elena);
+  // 認名字（語音辨識常聽錯字，像「周斯」「艾琳諾」也算）
+  const NAME_RE = { zeus: /(宙|周|咒|皺|奏)(斯|思|絲|司)/, elena: /(艾|愛|伊|依|藝)(琳|玲|林|麟|琴)(娜|諾|那|納|拿)/ };
+  function firstNamed(text){
+    let best = null, pos = 1e9;
+    WHO.forEach(w => { const m = text.match(NAME_RE[w]); if(m && m.index < pos){ pos = m.index; best = w; } });
+    return best;
+  }
+  const other = w => w === 'zeus' ? 'elena' : 'zeus';
   // 一次只顯示正在講話的那位（另一位在後台連線待命）；右邊臉的寬度可用拉霸調，記在這台電腦
   try{ const sz = localStorage.getItem('zeus_stage'); if(sz){ $('size').value = sz; document.documentElement.style.setProperty('--stage', sz+'%'); } }catch(e){}
   $('size').oninput = e => { document.documentElement.style.setProperty('--stage', e.target.value+'%'); try{ localStorage.setItem('zeus_stage', e.target.value); }catch(x){} };
@@ -124,18 +135,19 @@
     const url = URL.createObjectURL(new Blob([buf],{type:'audio/wav'}));
     return new Promise(done => { player = new Audio(url); player.onended = player.onerror = () => { URL.revokeObjectURL(url); done(); }; player.play().catch(done); });
   }
-  function hush(){ try{ player && player.pause(); }catch(e){} speechSynthesis.cancel(); WHO.forEach(w => { try{ sims[w] && sims[w].ClearBuffer && sims[w].ClearBuffer(); }catch(e){} }); }
+  function hush(){ chain = 0; try{ player && player.pause(); }catch(e){} speechSynthesis.cancel(); WHO.forEach(w => { try{ sims[w] && sims[w].ClearBuffer && sims[w].ClearBuffer(); }catch(e){} }); }
 
   // ---------- 臉（兩位同時上台） ----------
   async function openOne(w){
     const token = await run('simliToken', w);
     const c = sims[w] = new SimliClient(token, $('vid-'+w), $('aud-'+w), null, LogLevel.ERROR);
-    c.on && c.on('stop', () => { if(sims[w]===c){ sims[w]=null; if(!faceOn()) closeFace(); } });
+    c.on && c.on('stop', () => { if(sims[w]===c) sims[w]=null; });   // 閒置太久被 Simli 關掉，輪到他時會自動重連
     await c.start();
+    try{ $('vid-'+w).play(); }catch(e){}
   }
   async function openFace(){
     $('faceBtn').disabled = true; $('faceBtn').textContent='連線中…';
-    $('hint').style.display='none';
+    $('hint').style.display='none'; faceMode = true;
     const r = await Promise.allSettled(WHO.map(openOne));
     r.forEach((x,i) => { if(x.status==='rejected'){ add('err', P[WHO[i]].name+'的臉開不起來：'+(x.reason&&x.reason.message||x.reason)); sims[WHO[i]]=null; } });
     $('faceBtn').disabled = false;
@@ -143,10 +155,18 @@
     else closeFace();
   }
   function closeFace(){
+    faceMode = false;
     WHO.forEach(w => { try{ sims[w] && sims[w].stop(); }catch(e){} sims[w]=null; });
     $('hint').style.display=''; $('faceBtn').textContent='開臉';
   }
-  $('faceBtn').onclick = () => faceOn() ? closeFace() : openFace();
+  $('faceBtn').onclick = () => faceMode ? closeFace() : openFace();
+  // 輪到某位講話時，如果他的臉斷線了就先重連
+  async function ensureFace(w){
+    if(!faceMode || sims[w]) return;
+    add('sys', P[w].name+'的臉重新連線中…');
+    try{ await openOne(w); }catch(e){ sims[w]=null; add('err', P[w].name+'的臉開不起來：'+(e.message||e)); }
+  }
+  $('textBtn').onclick = () => { const on = document.body.classList.toggle('notext'); $('textBtn').textContent = on ? '顯示字' : '收字'; };
   $('voice').onclick = e => { speakOn=!speakOn; e.target.textContent='聲音：'+(speakOn?'開':'關'); if(!speakOn) hush(); };
 
   // ---------- 換人 ----------
@@ -154,26 +174,38 @@
     who = w;
     document.querySelectorAll('.who').forEach(b=>b.classList.toggle('on', b.dataset.who===w));
     WHO.forEach(x => $('cam-'+x).classList.toggle('on', x===w));
-    $('name').textContent = P[w].name; t.placeholder = '跟'+P[w].name+'說話…';
+    $('name').textContent = P[w].name; t.placeholder = '跟'+P[w].name+'說話…（空白鍵＝麥克風）';
   }
-  document.querySelectorAll('.who').forEach(b=>b.onclick=()=>{ if(b.dataset.who!==who){ setWho(b.dataset.who); add('sys','換'+P[who].name+'上場'); } });
+  document.querySelectorAll('.who').forEach(b=>b.onclick=()=>{ if(b.dataset.who!==who){ setWho(b.dataset.who); add('sys','換'+P[who].name+'上場'); ensureFace(who); } });
 
   // ---------- 說一句 ----------
   async function reply(w){
     setWho(w);
     const wait = add('a', P[w].name+'：…');
-    const r = await run('chat', history, w);
-    wait.textContent = P[w].name+'：'+r;
+    const [r] = await Promise.all([run('chat', history, w), ensureFace(w)]);
     history.push({role:'assistant', content:r, who:w});
+    wait.textContent = P[w].name+'：（說話中）';
     await speak(r, w);
+    wait.textContent = P[w].name+'：'+r;            // 講完才出字，不先爆雷
   }
 
   $('f').onsubmit = async e => {
-    e.preventDefault(); const q=t.value.trim(); if(!q) return; t.value='';
+    e.preventDefault(); const q=t.value.trim(); if(!q) return; t.value=''; t.blur();
     stopDuo(); hush();
     add('u',q); history.push({role:'user',content:q});
-    try{ await reply(who); }
-    catch(err){ add('err','出錯了：'+err.message); }
+    const named = firstNamed(q);                 // 欣爸叫誰，就換誰回答
+    const id = chain = Date.now();
+    try{
+      let w = named || who;
+      await reply(w);
+      // 自動接話：回答裡點名搭檔，就換搭檔接；最多來回 4 句，欣爸一講話或按 Esc 就停
+      for(let i=0;i<4 && chain===id;i++){
+        const last = history[history.length-1].content;
+        if(!NAME_RE[other(w)].test(last)) break;
+        w = other(w);
+        await reply(w);
+      }
+    }catch(err){ add('err','出錯了：'+err.message); }
   };
 
   // ---------- 對談模式：兩位自己來回接話，欣爸打字或按「停」就打斷 ----------
@@ -207,6 +239,19 @@
     rec.onend = () => { rec=null; $('micBtn').classList.remove('hot'); $('micBtn').textContent='麥克風'; if(t.value.trim()) $('f').requestSubmit(); };
     rec.start();
   };
+
+  // ---------- 快速鍵：空白鍵或 F2 開麥克風；1 宙斯、2 艾琳娜；D 對談；H 收字；Esc 安靜 ----------
+  document.addEventListener('keydown', e => {
+    const typing = document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'range';
+    if(e.key === 'F2'){ e.preventDefault(); $('micBtn').click(); return; }
+    if(typing) return;
+    if(e.key === ' '){ e.preventDefault(); $('micBtn').click(); }
+    else if(e.key === '1') document.querySelector('.who[data-who=zeus]').click();
+    else if(e.key === '2') document.querySelector('.who[data-who=elena]').click();
+    else if(e.key === 'd' || e.key === 'D') $('duoBtn').click();
+    else if(e.key === 'h' || e.key === 'H') $('textBtn').click();
+    else if(e.key === 'Escape'){ stopDuo(); hush(); }
+  });
 
   async function boot(){
     try{ const s = await run('status'); hasVoice = s.voice; if(!s.face) $('faceBtn').style.display='none'; $('gate').style.display='none'; }
