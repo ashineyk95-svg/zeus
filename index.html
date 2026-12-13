@@ -125,7 +125,7 @@
           await playPcm(bytes);                     // 沒開臉也用 ElevenLabs 的聲音
         }
         return;
-      }catch(e){ add('err','聲音出錯：'+e.message); }
+      }catch(e){ add('err','聲音出錯：'+e.message); showErr('聲音 '+e.message); }
     }
     await browserSpeak(text);
   }
@@ -209,9 +209,10 @@
         w = other(w);
         await reply(w);
       }
-    }catch(err){ add('err','出錯了：'+err.message); }
+    }catch(err){ add('err','出錯了：'+err.message); showErr(err.message); }
     busy(false);
   }
+  function showErr(m){ errMsg = '出錯了：'+String(m).slice(0,40); badge(); setTimeout(()=>{ errMsg=''; badge(); }, 6000); }
   $('f').onsubmit = e => {
     e.preventDefault(); const q=t.value.trim(); if(!q) return; t.value=''; t.blur();
     handle(q);
@@ -237,36 +238,49 @@
 
   // ---------- 麥克風：按一次空白鍵就一直開著，講完一句自動送出；他們講話時暫停收音，講完自動再聽 ----------
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let micOn = false, rec = null, isBusy = false;
+  let micOn = false, rec = null, isBusy = false, looping = false, errMsg = '';
   function badge(){
     const b = $('badge');
     if(!micOn){ b.className=''; b.textContent='麥克風：關（空白鍵開）'; $('micBtn').classList.remove('hot'); $('micBtn').textContent='麥克風：關'; return; }
     $('micBtn').classList.add('hot'); $('micBtn').textContent='麥克風：開';
-    if(isBusy){ b.className='busy'; b.textContent='● 回答中，等一下再講'; }
+    if(errMsg){ b.className='busy'; b.textContent='⚠ '+errMsg; }
+    else if(isBusy){ b.className='busy'; b.textContent='● 回答中，等一下再講'; }
     else { b.className='listen'; b.textContent='● 收音中，請說'; }
   }
   function busy(v){ isBusy = v; badge(); }
   function listenOnce(){
     return new Promise(done => {
-      let text = '';
+      let text = '', heard = false;
       rec = new SR(); rec.lang='zh-TW'; rec.interimResults=true; rec.continuous=false;
-      rec.onresult = ev => { text = Array.from(ev.results).map(r=>r[0].transcript).join(''); t.value = text; };
-      rec.onerror = ev => {
-        if(ev.error==='not-allowed' || ev.error==='service-not-allowed'){ micOn=false; add('err','麥克風被擋住了：請在 Chrome 允許麥克風'); }
+      rec.onspeechstart = () => { heard = true; };
+      rec.onresult = ev => {
+        text = Array.from(ev.results).map(r=>r[0].transcript).join(''); t.value = text;
+        const b=$('badge'); b.className='listen'; b.textContent='● 聽到：'+text.slice(-18);   // 全螢幕也看得到它聽到什麼
       };
-      rec.onend = () => { rec = null; done(text.trim()); };
+      rec.onerror = ev => {
+        if(ev.error==='not-allowed' || ev.error==='service-not-allowed'){ micOn=false; add('err','麥克風被擋住了：請在 Chrome 允許麥克風'); showErr('麥克風被擋住了'); }
+        else if(ev.error!=='no-speech' && ev.error!=='aborted'){ add('err','麥克風：'+ev.error); showErr('麥克風 '+ev.error); }
+      };
+      rec.onend = () => {
+        rec = null;
+        if(heard && !text.trim() && micOn){ errMsg='沒聽清楚，請再說一次'; badge(); setTimeout(()=>{ errMsg=''; badge(); }, 2500); }
+        done(text.trim());
+      };
       try{ rec.start(); }catch(e){ rec=null; done(''); }
     });
   }
   async function micLoop(){
+    if(looping) return;          // 只能有一個收音迴圈，避免兩個同時聽、互相打斷
+    looping = true;
     while(micOn){
       while(isBusy && micOn) await sleep(200);   // 他們講話時不收音
       if(!micOn) break;
       badge();
       const q = await listenOnce();
       if(!micOn) break;
-      if(q){ t.value=''; await handle(q); }
+      if(q && !isBusy){ t.value=''; await handle(q); }   // 他們還在講就不打斷
     }
+    looping = false;
     badge();
   }
   function toggleMic(){
@@ -278,11 +292,13 @@
   $('micBtn').onclick = toggleMic;
 
   // ---------- 快速鍵：空白鍵或 F2 開麥克風；1 宙斯、2 雅典娜；D 對談；H 收字；Esc 安靜 ----------
+  document.addEventListener('keyup', e => { const a=document.activeElement; if(e.key===' ' && !(a && a.tagName==='INPUT')) e.preventDefault(); });
+  document.querySelectorAll('button').forEach(b => b.addEventListener('click', () => b.blur()));
   document.addEventListener('keydown', e => {
     const typing = document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'range';
     if(e.key === 'F2'){ e.preventDefault(); toggleMic(); return; }
     if(typing) return;
-    if(e.key === ' '){ e.preventDefault(); toggleMic(); }
+    if(e.key === ' '){ e.preventDefault(); if(!e.repeat) toggleMic(); }
     else if(e.key === '1') document.querySelector('.who[data-who=zeus]').click();
     else if(e.key === '2') document.querySelector('.who[data-who=elena]').click();
     else if(e.key === 'd' || e.key === 'D') $('duoBtn').click();
