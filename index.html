@@ -262,6 +262,14 @@
   }
 
   // 欣爸說一句（打字或麥克風）→ 叫到誰就換誰回答 → 被點名的搭檔再回一次
+  // 欣爸有沒有介紹過這位（欣爸講過他的名字，或他已經上場講過話）
+  function introduced(x){
+    return history.some(h => (h.role==='user' && NAME_RE[x].test(h.content)) || (h.role==='assistant' && h.who===x && h.content!==P[x].hi));
+  }
+  function introHint(w){
+    const o = other(w), n = P[o].name;
+    return introduced(o) ? undefined : '（欣爸還沒介紹你的搭檔'+n+'出場：只跟欣爸聊，不要提到'+n+'、不要叫'+n+'，回答簡短兩三句。）';
+  }
   async function handle(q){
     stopDuo(); hush(); try{ rec && rec.abort(); }catch(e){}
     add('u',q); history.push({role:'user',content:q});
@@ -270,10 +278,10 @@
     busy(true);
     try{
       let w = named || who;
-      await reply(w);
+      await reply(w, null, introHint(w));
       for(let i=0;i<1 && chain===id;i++){   // 搭檔只回一次，不來回
         const last = history[history.length-1].content;
-        if(!handoffTo(last, other(w))) break;
+        if(!handoffTo(last, other(w)) || !introduced(other(w))) break;   // 搭檔還沒被介紹就不出場
         w = other(w);
         await reply(w);
       }
@@ -288,39 +296,36 @@
 
   // ---------- 對談模式：兩位自己來回接話，欣爸打字或按「停」就打斷 ----------
   function stopDuo(){ if(duoRun){ duoRun=0; $('duoBtn').textContent='對談'; $('duoBtn').classList.remove('hot'); } }
-  let duoWaiting = false;
+  let duoWaiting = false, duoEnding = false;
+  // 對談最後一句：簡短回應搭檔（被問就簡答），最後只說「好的，欣爸。」交還，不再問搭檔
+  const END_HINT = '（對談要結束了，你是最後一位：簡短回應搭檔剛才說的話，搭檔問你問題就簡單回答，一兩句就好，最後一句只說「好的，欣爸。」。不要再問搭檔問題、不要再丟話題給搭檔、不要說「換您」之類的話。）';
   $('duoBtn').onclick = async () => {
-    if(duoRun){ duoRun = 0; $('duoBtn').textContent='收尾中…'; add('sys','這句講完就把球交還欣爸'); return; }   // 按停：讓正在講的人講完，不插話
-    if(duoWaiting || $('duoBtn').textContent === '收尾中…') return;   // 已經在等或在收尾，不重複開
-    if(isBusy){   // 還有人在講：等他講完就自動開始對談，不會沒反應
+    if(duoRun){   // 對談中隨時可按「停」：先預告，下一位簡短回應完就交還欣爸
+      if(!duoEnding){ duoEnding = true; $('duoBtn').textContent='收尾中…'; add('sys','下一位回完就把球交還欣爸'); }
+      return;
+    }
+    if(duoWaiting) return;
+    if(isBusy){   // 還有人在講：等他講完就自動開始對談
       duoWaiting = true; $('duoBtn').textContent='等他講完…'; add('sys','等這位講完就開始對談');
       while(isBusy) await sleep(200);
       duoWaiting = false;
     }
-    const g0 = speakGen;
-    const id = duoRun = Date.now();
+    const id = duoRun = Date.now(); duoEnding = false;
     $('duoBtn').textContent='停'; $('duoBtn').classList.add('hot');
-    add('sys','對談開始（最多 6 句，打字或按「停」可打斷）');
+    add('sys','對談開始（最多 6 句；隨時按「停」預告收尾）');
     const lastH = history[history.length-1];
     let w = (lastH && lastH.role==='assistant' && lastH.who===who) ? other(who) : who;   // 剛講完的人先休息，由搭檔開頭
     busy(true);
     try{
-      for(let i=0;i<6 && duoRun===id;i++){
-        await reply(w, () => duoRun===id, DUO_HINT);
-        w = (w==='zeus') ? 'elena' : 'zeus';
+      for(let i=0; i<8 && duoRun===id; i++){
+        const last = duoEnding || i >= 5;
+        await reply(w, () => duoRun===id, last ? END_HINT : DUO_HINT);
+        w = other(w);
+        if(last) break;
       }
     }catch(err){ add('err','出錯了：'+err.message); }
     if(duoRun===id) stopDuo();
-    // 最後講話的那位開口把球丟回給欣爸，欣爸聽到就知道換他講（按 Esc 緊急安靜就不講）
-    if(speakGen === g0) try{
-      const lastA = [...history].reverse().find(h=>h.role==='assistant');
-      const lw = (lastA && lastA.who) || who;
-      const HAND = ['好，欣爸，球交回給您，您繼續！','欣爸，我們就聊到這裡，換您說囉！','好啦不鬧了，欣爸您請說。'];
-      const h = HAND[Math.floor(Math.random()*HAND.length)];
-      setWho(lw); const d = add('a', P[lw].name+'：（說話中）');
-      history.push({role:'assistant', content:h, who:lw});
-      await speak(h, lw); d.textContent = P[lw].name+'：'+h;
-    }catch(e){}
+    duoEnding = false;
     $('duoBtn').textContent='對談'; $('duoBtn').classList.remove('hot'); add('sys','對談結束，換欣爸');
     busy(false);
   };
