@@ -10,6 +10,7 @@
   .btn{font-size:15px;height:38px;padding:0 12px;border-radius:12px;border:none;background:#2c3a66;color:#eef;cursor:pointer}
   .btn:disabled{opacity:.5}
   .who.on,.btn.hot{background:#ffcf5c;color:#222;font-weight:700}
+  #micBtn.hot{background:#c62828;color:#fff}
   #main{flex:1;display:flex;min-height:0}
   #side{flex:1;display:flex;flex-direction:column;min-width:0}
   #stage{width:var(--stage,66%);flex:none;background:#000;display:flex;align-items:center;justify-content:center;position:relative}
@@ -40,6 +41,7 @@
 <header>
   <div><h1 id="name">宙斯</h1><small>欣爸的 AI 分身・大腦 Claude</small></div>
   <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
+    <button id="micBtn" type="button" class="btn">麥克風：關</button>
     <button class="btn who on" data-who="zeus" type="button">宙斯</button>
     <button class="btn who" data-who="elena" type="button">雅典娜</button>
     <button id="duoBtn" class="btn" type="button">對談</button>
@@ -53,7 +55,6 @@
 <div id="side">
 <div id="log"></div>
 <form id="f">
-  <button id="micBtn" type="button" class="btn" style="font-weight:400">麥克風</button>
   <input id="t" placeholder="跟宙斯說話…（空白鍵開關麥克風）" autocomplete="off">
   <button>送出</button>
 </form>
@@ -239,7 +240,7 @@
   let micOn = false, rec = null, isBusy = false;
   function badge(){
     const b = $('badge');
-    if(!micOn){ b.className=''; b.textContent='麥克風：關（空白鍵開）'; $('micBtn').classList.remove('hot'); $('micBtn').textContent='麥克風'; return; }
+    if(!micOn){ b.className=''; b.textContent='麥克風：關（空白鍵開）'; $('micBtn').classList.remove('hot'); $('micBtn').textContent='麥克風：關'; return; }
     $('micBtn').classList.add('hot'); $('micBtn').textContent='麥克風：開';
     if(isBusy){ b.className='busy'; b.textContent='● 回答中，等一下再講'; }
     else { b.className='listen'; b.textContent='● 收音中，請說'; }
