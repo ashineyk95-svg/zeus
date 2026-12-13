@@ -89,7 +89,7 @@
   function add(cls, text){ const d=document.createElement('div'); d.className='m '+cls; d.textContent=text; log.appendChild(d); log.scrollTop=log.scrollHeight; return d; }
   const faceOn = () => !!(sims.zeus || sims.elena);
   // 認名字（語音辨識常聽錯字，像「周斯」「亞典娜」也算）
-  const NAME_RE = { zeus: /(宙|周|咒|皺|奏|州|洲|諏)(斯|思|絲|司|私|獅)/, elena: /(雅|亞|啞|壓)(典|點|電|殿|店)(娜|那|納|拿|奶)|(艾|愛|伊|依)(琳|玲|林|麟)(娜|諾|那|納|拿)/ };
+  const NAME_RE = { zeus: /(宙|周|咒|皺|奏|州|洲|諏|驟|籀)(斯|思|絲|司|私|獅|四|師|詩|撕|絲)/, elena: /(雅|亞|啞|壓|牙|呀|芽)(典|點|電|殿|店|碘|淀)(娜|那|納|拿|奶|諾|乃|內|哪)|(艾|愛|伊|依)(琳|玲|林|麟)(娜|諾|那|納|拿)/ };
   function firstNamed(text){
     let best = null, pos = 1e9;
     WHO.forEach(w => { const m = text.match(NAME_RE[w]); if(m && m.index < pos){ pos = m.index; best = w; } });
@@ -97,10 +97,10 @@
   }
   const other = w => w === 'zeus' ? 'elena' : 'zeus';
   // 點名只算「句子開頭」或「句尾叫名字」：「雅典娜，你覺得宙斯講得如何」只叫雅典娜
-  const FILLER = /^[\s，。、,.!?！？]*((呃|嗯|欸|誡|哎|唉|好的|好|那麼|那|對|啊|喔|哦|OK|ok|來|然後|我想想看|我想想)[\s，。、,.!?！？]*)*/;
+  const FILLER = /^[\s，。、,.!?！？]*((呃|嗯|欸|誡|哎|唉|誒|嘿|哈囉|那個|那我們|接下來|好啦|好的|好|那麼|那|對|啊|喔|哦|OK|ok|來|然後|我想想看|我想想)[\s，。、,.!?！？]*)*/;
   function leadNamed(q){
     const s = String(q).replace(FILLER, '');
-    for(const w of WHO){ const m = s.match(NAME_RE[w]); if(m && m.index <= 1) return w; }
+    for(const w of WHO){ const m = s.match(NAME_RE[w]); if(m && m.index <= 3 && !/覺得|說|跟|和|像|叫|問|剛/.test(s.slice(0, m.index))) return w; }
     const t = String(q).replace(/[\s。.!?！？，,～~]*$/, '').replace(/(呢|啊|喔|哦|吧)$/, '').replace(/[\s，,]*$/, '');
     for(const w of WHO){ if(new RegExp('(?:' + NAME_RE[w].source + ')$').test(t)) return w; }
     return null;
@@ -148,9 +148,34 @@
       await sleep(100);
     }
   }
+  function splitSent(t){
+    const ps = String(t).match(/[^。！？!?；;\n]+[。！？!?；;\n]*/g) || [String(t)];
+    const o = [];
+    for(const p of ps){ const s = p.trim(); if(!s) continue; if(o.length && o[o.length-1].length < 14) o[o.length-1] += s; else o.push(s); }
+    return o.length ? o : [String(t)];
+  }
+  function b64bytes(b64){ const bin = atob(b64), u = new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i] = bin.charCodeAt(i); return u; }
   async function speak(text, w){
     if(!speakOn) return;
     const sim = sims[w];
+    if(hasVoice && sim){
+      // 邊轉邊講：一句一句轉語音，第一句好了就開口，後面的趁它在講時先轉
+      const gen = speakGen;
+      try{
+        const parts = splitSent(text);
+        let next = run('tts', parts[0], w), endAt = Date.now();
+        for(let k=0; k<parts.length; k++){
+          const bytes = b64bytes(await next);
+          if(gen !== speakGen) return;
+          if(k+1 < parts.length) next = run('tts', parts[k+1], w);
+          for(let i=0;i<bytes.length;i+=6000) sim.sendAudioData(bytes.slice(i,i+6000));
+          endAt = Math.max(endAt, Date.now()) + bytes.length / 32;
+        }
+        await sleep(Math.max(0, endAt - Date.now()) + 600);
+        if(gen === speakGen) await waitQuiet(w, 10000);
+      }catch(e){ add('err','聲音出錯：'+e.message); showErr('聲音 '+e.message); }
+      return;
+    }
     if(hasVoice){
       try{
         const b64 = await run('tts', text, w);
@@ -178,7 +203,8 @@
     const url = URL.createObjectURL(new Blob([buf],{type:'audio/wav'}));
     return new Promise(done => { player = new Audio(url); player.onended = player.onerror = () => { URL.revokeObjectURL(url); done(); }; player.play().catch(done); });
   }
-  function hush(){ chain = 0; try{ player && player.pause(); }catch(e){} speechSynthesis.cancel(); WHO.forEach(w => { try{ sims[w] && sims[w].ClearBuffer && sims[w].ClearBuffer(); }catch(e){} }); }
+  let speakGen = 0;
+  function hush(){ chain = 0; speakGen++; try{ player && player.pause(); }catch(e){} speechSynthesis.cancel(); WHO.forEach(w => { try{ sims[w] && sims[w].ClearBuffer && sims[w].ClearBuffer(); }catch(e){} }); }
 
   // ---------- 臉（兩位同時上台） ----------
   async function openOne(w){
