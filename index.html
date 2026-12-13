@@ -96,6 +96,21 @@
     return best;
   }
   const other = w => w === 'zeus' ? 'elena' : 'zeus';
+  // 點名只算「句子開頭」或「句尾叫名字」：「雅典娜，你覺得宙斯講得如何」只叫雅典娜
+  const FILLER = /^[\s，。、,.!?！？]*((呃|嗯|欸|誡|哎|唉|好的|好|那麼|那|對|啊|喔|哦|OK|ok|來|然後|我想想看|我想想)[\s，。、,.!?！？]*)*/;
+  function leadNamed(q){
+    const s = String(q).replace(FILLER, '');
+    for(const w of WHO){ const m = s.match(NAME_RE[w]); if(m && m.index <= 1) return w; }
+    const t = String(q).replace(/[\s。.!?！？，,～~]*$/, '').replace(/(呢|啊|喔|哦|吧)$/, '').replace(/[\s，,]*$/, '');
+    for(const w of WHO){ if(new RegExp('(?:' + NAME_RE[w].source + ')$').test(t)) return w; }
+    return null;
+  }
+  // 搭檔只有在最後一句明確叫你、問你時才接話；只是提到你的名字不算
+  function handoffTo(text, w){
+    const segs = String(text).split(/[。！!]/).map(x => x.trim()).filter(Boolean);
+    const lastSeg = segs[segs.length - 1] || '';
+    return NAME_RE[w].test(lastSeg) && /[？?]|你覺得|妳覺得|你說|妳說|換你|交給你/.test(lastSeg);
+  }
   // 一次只顯示正在講話的那位（另一位在後台連線待命）；右邊臉的寬度可用拉霸調，記在這台電腦
   try{ const sz = localStorage.getItem('zeus_stage'); if(sz){ $('size').value = sz; document.documentElement.style.setProperty('--stage', sz+'%'); } }catch(e){}
   $('size').oninput = e => { document.documentElement.style.setProperty('--stage', e.target.value+'%'); try{ localStorage.setItem('zeus_stage', e.target.value); }catch(x){} };
@@ -222,7 +237,7 @@
   async function handle(q){
     stopDuo(); hush(); try{ rec && rec.abort(); }catch(e){}
     add('u',q); history.push({role:'user',content:q});
-    const named = firstNamed(q);
+    const named = leadNamed(q);
     const id = chain = Date.now();
     busy(true);
     try{
@@ -230,7 +245,7 @@
       await reply(w);
       for(let i=0;i<1 && chain===id;i++){   // 搭檔只回一次，不來回
         const last = history[history.length-1].content;
-        if(!NAME_RE[other(w)].test(last)) break;
+        if(!handoffTo(last, other(w))) break;
         w = other(w);
         await reply(w);
       }
