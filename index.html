@@ -222,10 +222,12 @@
   document.querySelectorAll('.who').forEach(b=>b.onclick=()=>{ if(b.dataset.who!==who){ setWho(b.dataset.who); add('sys','換'+P[who].name+'上場'); ensureFace(who); } });
 
   // ---------- 說一句 ----------
-  async function reply(w, alive){
+  // 對談模式中間的每一句：只跟搭檔來回，不把球丟回給欣爸（等按停或聊完，最後一位才交還）
+  const DUO_HINT = '（對談模式，欣爸在旁邊聽：請直接回應搭檔剛才說的話繼續聊，兩到四句，可以在最後丟個問題或話題給搭檔；不要把話交還欣爸、不要說換欣爸、不要問欣爸問題。）';
+  async function reply(w, alive, extra){
     setWho(w);
     const wait = add('a', P[w].name+'：…');
-    const [r] = await Promise.all([run('chat', history, w), ensureFace(w)]);
+    const [r] = await Promise.all([run('chat', extra ? history.concat([{role:'user', content:extra}]) : history, w), ensureFace(w)]);
     if(alive && !alive()){ wait.remove(); return; }   // 按了停：還沒開口的這句就不講了
     history.push({role:'assistant', content:r, who:w});
     wait.textContent = P[w].name+'：（說話中）';
@@ -269,7 +271,7 @@
     let w = who; busy(true);
     try{
       for(let i=0;i<6 && duoRun===id;i++){
-        await reply(w, () => duoRun===id);
+        await reply(w, () => duoRun===id, DUO_HINT);
         w = (w==='zeus') ? 'elena' : 'zeus';
       }
     }catch(err){ add('err','出錯了：'+err.message); }
