@@ -111,6 +111,28 @@
     });
   }
   // 講完才 resolve（對談模式要等上一位講完）
+  // 聽分身的聲音有沒有停：用音量表量 Simli 傳回來的聲音
+  const meters = {};
+  function meter(w){
+    try{
+      const s = $('aud-'+w).srcObject;
+      if(!s || !s.getAudioTracks || !s.getAudioTracks().length) return null;
+      if(meters[w] && meters[w].stream === s) return meters[w];
+      const ctx = window._ac || (window._ac = new AudioContext());
+      if(ctx.state === 'suspended') ctx.resume();
+      const an = ctx.createAnalyser(); an.fftSize = 512; ctx.createMediaStreamSource(s).connect(an);
+      return meters[w] = { stream:s, an, buf:new Float32Array(512) };
+    }catch(e){ return null; }
+  }
+  async function waitQuiet(w, max){
+    const m = meter(w); if(!m){ await sleep(1000); return; }
+    const t0 = Date.now(); let quiet = 0;
+    while(Date.now() - t0 < max){
+      m.an.getFloatTimeDomainData(m.buf); let s = 0; for(const v of m.buf) s += v*v;
+      if(Math.sqrt(s / m.buf.length) < 0.01){ quiet += 100; if(quiet >= 800) return; } else quiet = 0;
+      await sleep(100);
+    }
+  }
   async function speak(text, w){
     if(!speakOn) return;
     const sim = sims[w];
@@ -121,7 +143,8 @@
         for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
         if(sim){
           for(let i=0;i<bytes.length;i+=6000) sim.sendAudioData(bytes.slice(i,i+6000));
-          await sleep(bytes.length / 32 + 1500);   // 16kHz × 2 bytes = 32 bytes/ms
+          await sleep(bytes.length / 32 + 800);
+          await waitQuiet(w, 10000);   // 聽到他真的講完（沒聲音）才換下一位，不會疊在一起   // 16kHz × 2 bytes = 32 bytes/ms
         }else{
           await playPcm(bytes);                     // 沒開臉也用 ElevenLabs 的聲音
         }
@@ -184,10 +207,11 @@
   document.querySelectorAll('.who').forEach(b=>b.onclick=()=>{ if(b.dataset.who!==who){ setWho(b.dataset.who); add('sys','換'+P[who].name+'上場'); ensureFace(who); } });
 
   // ---------- 說一句 ----------
-  async function reply(w){
+  async function reply(w, alive){
     setWho(w);
     const wait = add('a', P[w].name+'：…');
     const [r] = await Promise.all([run('chat', history, w), ensureFace(w)]);
+    if(alive && !alive()){ wait.remove(); return; }   // 按了停：還沒開口的這句就不講了
     history.push({role:'assistant', content:r, who:w});
     wait.textContent = P[w].name+'：（說話中）';
     await speak(r, w);
@@ -222,18 +246,30 @@
   // ---------- 對談模式：兩位自己來回接話，欣爸打字或按「停」就打斷 ----------
   function stopDuo(){ if(duoRun){ duoRun=0; $('duoBtn').textContent='對談'; $('duoBtn').classList.remove('hot'); } }
   $('duoBtn').onclick = async () => {
-    if(duoRun){ stopDuo(); hush(); add('sys','對談暫停'); return; }
+    if(duoRun){ duoRun = 0; $('duoBtn').textContent='收尾中…'; add('sys','這句講完就把球交還欣爸'); return; }   // 按停：讓正在講的人講完，不插話
+    if(isBusy) return;   // 還在講話或收尾中，不重開對談
     const id = duoRun = Date.now();
     $('duoBtn').textContent='停'; $('duoBtn').classList.add('hot');
     add('sys','對談開始（最多 6 句，打字或按「停」可打斷）');
     let w = who; busy(true);
     try{
       for(let i=0;i<6 && duoRun===id;i++){
-        await reply(w);
+        await reply(w, () => duoRun===id);
         w = (w==='zeus') ? 'elena' : 'zeus';
       }
     }catch(err){ add('err','出錯了：'+err.message); }
     if(duoRun===id) stopDuo();
+    // 最後講話的那位開口把球丟回給欣爸，欣爸聽到就知道換他講
+    try{
+      const lastA = [...history].reverse().find(h=>h.role==='assistant');
+      const lw = (lastA && lastA.who) || who;
+      const HAND = ['好，欣爸，球交回給您，您繼續！','欣爸，我們就聊到這裡，換您說囉！','好啦不鬧了，欣爸您請說。'];
+      const h = HAND[Math.floor(Math.random()*HAND.length)];
+      setWho(lw); const d = add('a', P[lw].name+'：（說話中）');
+      history.push({role:'assistant', content:h, who:lw});
+      await speak(h, lw); d.textContent = P[lw].name+'：'+h;
+    }catch(e){}
+    $('duoBtn').textContent='對談'; $('duoBtn').classList.remove('hot'); add('sys','對談結束，換欣爸');
     busy(false);
   };
 
