@@ -89,7 +89,7 @@
   function add(cls, text){ const d=document.createElement('div'); d.className='m '+cls; d.textContent=text; log.appendChild(d); log.scrollTop=log.scrollHeight; return d; }
   const faceOn = () => !!(sims.zeus || sims.elena);
   // 認名字（語音辨識常聽錯字，像「周斯」「亞典娜」也算）
-  const NAME_RE = { zeus: /(宙|周|咒|皺|奏)(斯|思|絲|司)/, elena: /(雅|亞|啞|壓)(典|點|電|殿|店)(娜|那|納|拿|奶)|(艾|愛|伊|依)(琳|玲|林|麟)(娜|諾|那|納|拿)/ };
+  const NAME_RE = { zeus: /(宙|周|咒|皺|奏|州|洲|諏)(斯|思|絲|司|私|獅)/, elena: /(雅|亞|啞|壓)(典|點|電|殿|店)(娜|那|納|拿|奶)|(艾|愛|伊|依)(琳|玲|林|麟)(娜|諾|那|納|拿)/ };
   function firstNamed(text){
     let best = null, pos = 1e9;
     WHO.forEach(w => { const m = text.match(NAME_RE[w]); if(m && m.index < pos){ pos = m.index; best = w; } });
@@ -121,7 +121,7 @@
         for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
         if(sim){
           for(let i=0;i<bytes.length;i+=6000) sim.sendAudioData(bytes.slice(i,i+6000));
-          await sleep(bytes.length / 32 + 600);   // 16kHz × 2 bytes = 32 bytes/ms
+          await sleep(bytes.length / 32 + 1500);   // 16kHz × 2 bytes = 32 bytes/ms
         }else{
           await playPcm(bytes);                     // 沒開臉也用 ElevenLabs 的聲音
         }
@@ -248,7 +248,17 @@
     else if(isBusy){ b.className='busy'; b.textContent='● 回答中，等一下再講'; }
     else { b.className='listen'; b.textContent='● 收音中，請說'; }
   }
-  function busy(v){ isBusy = v; badge(); }
+  let quietUntil = 0;
+  function busy(v){ isBusy = v; if(!v) quietUntil = Date.now() + 1200; badge(); }
+  // 聽到的話大部分跟他們剛講的一樣（喇叭回音），就當作沒聽到
+  function isEcho(q){
+    const clean = x => String(x).replace(/[\s，。！？、,.!?：:；;「」…]/g,'');
+    const a = clean(q); if(a.length < 6) return false;
+    const recent = history.filter(h=>h.role==='assistant').slice(-2).map(h=>clean(h.content)).join('|');
+    let hit = 0, n = 0;
+    for(let i=0;i+4<=a.length;i++){ n++; if(recent.includes(a.slice(i,i+4))) hit++; }
+    return n > 0 && hit / n > 0.6;
+  }
   function listenOnce(){
     return new Promise(done => {
       let text = '', heard = false;
@@ -274,11 +284,12 @@
     if(looping) return;          // 只能有一個收音迴圈，避免兩個同時聽、互相打斷
     looping = true;
     while(micOn){
-      while(isBusy && micOn) await sleep(200);   // 他們講話時不收音
+      while((isBusy || Date.now() < quietUntil) && micOn) await sleep(200);   // 他們講話時不收音
       if(!micOn) break;
       badge();
       const q = await listenOnce();
       if(!micOn) break;
+      if(q && !isBusy && isEcho(q)){ t.value=''; continue; }
       if(q && !isBusy){ t.value=''; await handle(q); }   // 他們還在講就不打斷
     }
     looping = false;
