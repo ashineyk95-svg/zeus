@@ -162,9 +162,16 @@
     return o.length ? o : [String(t)];
   }
   function showSub(s){   // 字幕小小一行：太長就自動縮小字，不換第二行
+    if(!String(s).trim()) return hideSub();
     const e = $('sub'); e.textContent = String(s).trim(); e.style.fontSize = ''; e.classList.add('on');
     let fs = parseFloat(getComputedStyle(e).fontSize);
     while(e.scrollWidth > e.clientWidth + 1 && fs > 10){ fs -= 1; e.style.fontSize = fs + 'px'; }
+  }
+  // 對談還沒結束：把句尾提到「欣爸」的那幾句剪掉，不讓球掉回欣爸
+  function dropXinba(t){
+    const segs = String(t).match(/[^。！？!?]+[。！？!?]*/g) || [String(t)];
+    while(segs.length && /欣爸/.test(segs[segs.length-1])) segs.pop();
+    return segs.join('').trim();
   }
   function hideSub(){ $('sub').classList.remove('on'); }
   function b64bytes(b64){ const bin = atob(b64), u = new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i] = bin.charCodeAt(i); return u; }
@@ -180,7 +187,10 @@
         for(let k=0; k<parts.length; k++){
           const bytes = b64bytes(await next);
           if(gen !== speakGen) return;
-          if(k+1 < parts.length) next = run('tts', parts[k+1], w, voicePick[w]);
+          if(k+1 < parts.length){
+            if(duoWaiting && k+2 === parts.length) parts[k+1] = dropXinba(parts[k+1]);   // 講到一半按了對談：最後那句「好的，欣爸」不講
+            next = parts[k+1] ? run('tts', parts[k+1], w, voicePick[w]) : Promise.resolve('');
+          }
           for(let i=0;i<bytes.length;i+=6000) sim.sendAudioData(bytes.slice(i,i+6000));
           const startAt = Math.max(endAt, Date.now()), line = parts[k];
           setTimeout(() => { if(gen === speakGen) showSub(line); }, Math.max(0, startAt - Date.now() + 300));   // 字幕：這句開始講就顯示這句
@@ -280,9 +290,9 @@
   async function reply(w, alive, extra, midDuo){
     setWho(w); unlocked[w] = true;
     const wait = add('a', P[w].name+'：…');
-    let [r] = await Promise.all([run('chat', extra ? history.concat([{role:'user', content:extra}]) : history, w), ensureFace(w)]);
+    let [r] = await Promise.all([run('chat', extra ? history.concat([{role:'user', content:extra, hint:true}]) : history, w), ensureFace(w)]);
     if(alive && !alive()){ wait.remove(); return; }
-    if(midDuo){ const cut = String(r).replace(/[，,。\s]*好的[，,\s]*欣爸[。！!.\s]*$/, '').trim(); if(cut) r = cut; }   // 對談還沒結束，不能把球丟回欣爸   // 按了停：還沒開口的這句就不講了
+    if(midDuo){ const cut = dropXinba(r); if(cut) r = cut; }   // 對談還沒結束，不能把球丟回欣爸   // 按了停：還沒開口的這句就不講了
     history.push({role:'assistant', content:r, who:w});
     wait.textContent = P[w].name+'：（說話中）';
     await speak(r, w);
@@ -339,7 +349,7 @@
   const END_HINT = '（對談要結束了，你是最後一位：簡短回應搭檔剛才說的話，搭檔問你問題就簡單回答，一兩句就好，最後一句只說「好的，欣爸。」。不要再問搭檔問題、不要再丟話題給搭檔、不要說「換您」之類的話。）';
   let duoArmed = false;
   function duoIdle(){ $('duoBtn').textContent='對談'; $('duoBtn').classList.remove('hot'); }
-  // 口訣：先按對談，再問問題。按下去先「對談待命」，欣爸問完，回答的那位算第一句，接著兩位輪流聊
+  // 按「對談」：有人在講就等他講完、由搭檔接著聊；沒人在講就馬上開聊。按「停」或聊滿 6 句才交還欣爸
   $('duoBtn').onclick = async () => {
     if(duoRun){   // 對談中隨時可按「停」：先預告，下一位簡短回應完就交還欣爸
       if(!duoEnding){ duoEnding = true; $('duoBtn').textContent='收尾中…'; add('sys','下一位回完就把球交還欣爸'); }
@@ -355,8 +365,9 @@
       runDuo((lastH && lastH.role==='assistant' && lastH.who===who) ? other(who) : who);
       return;
     }
-    duoArmed = true; $('duoBtn').textContent='對談待命'; $('duoBtn').classList.add('hot');
-    add('sys','對談待命：欣爸問完問題，回答的那位算第一句，接著兩位輪流聊');
+    // 沒人在講：馬上由搭檔接著剛才的話題開聊
+    const lastH = history[history.length-1];
+    runDuo((lastH && lastH.role==='assistant' && lastH.who===who) ? other(who) : who);
   };
   async function runDuo(w, firstExtra){
     const id = duoRun = Date.now(); duoEnding = false;
