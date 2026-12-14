@@ -23,10 +23,10 @@
   #badge{position:absolute;z-index:3;top:12px;right:12px;padding:6px 14px;border-radius:20px;font-size:15px;background:#0009;color:#9aa}
   #badge.listen{background:#c62828;color:#fff}
   #badge.busy{background:#2c3a66;color:#ffcf5c}
-  #sub{position:absolute;z-index:3;left:50%;bottom:5%;transform:translateX(-50%);max-width:88%;padding:10px 22px;border-radius:14px;background:#000c;color:#fff;font-size:clamp(22px,2.6vw,40px);line-height:1.4;text-align:center;font-weight:700;display:none}
+  #sub{position:absolute;z-index:3;left:50%;bottom:3%;transform:translateX(-50%);max-width:92%;padding:4px 14px;border-radius:10px;background:#0009;color:#fff;font-size:clamp(13px,1.4vw,22px);line-height:1.35;text-align:center;font-weight:600;white-space:nowrap;overflow:hidden;display:none}
   #sub.on{display:block}
   #size{width:110px;flex:none;padding:0;accent-color:#ffcf5c}
-  @media(max-width:700px){#main{flex-direction:column-reverse}#stage{width:100%;height:45vh}}
+  @media(max-width:700px){#main{flex-direction:column-reverse;min-height:0}#stage{width:100%;height:45vh;flex:none}#side{min-height:0}header{padding:6px 8px;gap:4px}header h1{font-size:15px}.btn{height:32px;font-size:13px;padding:0 8px}header label{display:none}body.notext #stage{height:auto;flex:1}}
   #log{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:6px}
   .m{max-width:90%;padding:6px 10px;border-radius:12px;line-height:1.45;white-space:pre-wrap;font-size:13px}
   body.notext #side{display:none}
@@ -161,7 +161,11 @@
     for(const p of ps){ const s = p.trim(); if(!s) continue; if(o.length && o[o.length-1].length < 14) o[o.length-1] += s; else o.push(s); }
     return o.length ? o : [String(t)];
   }
-  function showSub(s){ const e = $('sub'); e.textContent = String(s).trim(); e.classList.add('on'); }
+  function showSub(s){   // 字幕小小一行：太長就自動縮小字，不換第二行
+    const e = $('sub'); e.textContent = String(s).trim(); e.style.fontSize = ''; e.classList.add('on');
+    let fs = parseFloat(getComputedStyle(e).fontSize);
+    while(e.scrollWidth > e.clientWidth + 1 && fs > 10){ fs -= 1; e.style.fontSize = fs + 'px'; }
+  }
   function hideSub(){ $('sub').classList.remove('on'); }
   function b64bytes(b64){ const bin = atob(b64), u = new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i] = bin.charCodeAt(i); return u; }
   async function speak(text, w){
@@ -258,6 +262,7 @@
     try{ await openOne(w); }catch(e){ sims[w]=null; add('err', P[w].name+'的臉開不起來：'+(e.message||e)); }
   }
   $('textBtn').onclick = () => { const on = document.body.classList.toggle('notext'); $('textBtn').textContent = on ? '顯示字' : '收字'; };
+  if(matchMedia('(max-width:700px)').matches){ document.body.classList.add('notext'); $('textBtn').textContent = '顯示字'; }   // 手機：預設收字，只看臉
   $('voice').onclick = e => { speakOn=!speakOn; e.target.textContent='聲音：'+(speakOn?'開':'關'); if(!speakOn) hush(); };
 
   // ---------- 換人 ----------
