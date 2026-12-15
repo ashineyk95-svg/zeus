@@ -51,6 +51,7 @@
     <button id="faceBtn" class="btn" type="button">開臉</button>
     <button id="voice" class="btn" type="button">聲音：開</button>
     <button id="textBtn" class="btn" type="button">收字</button>
+    <button id="audBtn" class="btn" type="button">觀眾視窗</button>
     <label style="display:flex;align-items:center;gap:4px;font-size:13px;color:#9aa">臉的寬度<input id="size" type="range" min="30" max="85" step="1" value="66"></label>
   </div>
 </header>
@@ -166,6 +167,7 @@
     const e = $('sub'); e.textContent = String(s).trim(); e.style.fontSize = ''; e.classList.add('on');
     let fs = parseFloat(getComputedStyle(e).fontSize);
     while(e.scrollWidth > e.clientWidth + 1 && fs > 10){ fs -= 1; e.style.fontSize = fs + 'px'; }
+    audSync();
   }
   // 對談還沒結束：把句尾提到「欣爸」的那幾句剪掉，不讓球掉回欣爸
   function dropXinba(t){
@@ -173,7 +175,7 @@
     while(segs.length && /欣爸/.test(segs[segs.length-1])) segs.pop();
     return segs.join('').trim();
   }
-  function hideSub(){ $('sub').classList.remove('on'); }
+  function hideSub(){ $('sub').classList.remove('on'); audSync(); }
   function b64bytes(b64){ const bin = atob(b64), u = new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i] = bin.charCodeAt(i); return u; }
   async function speak(text, w){
     if(!speakOn) return;
@@ -487,6 +489,57 @@
     try{ await ensureFace('elena'); await speak('大家好，我是雅典娜，今天由我和宙斯陪大家。', 'elena'); }catch(e){}
     busy(false);
   }
+  // ---------- 觀眾視窗（投影用）：只有臉和字幕，沒有任何按鈕；原本這個視窗留在筆電當控制台 ----------
+  // 臉和字幕照控制台同步過去；聲音還是從控制台這邊出來（延伸桌面時一樣從同一個喇叭出聲）
+  let aud = null, audSub = null, audOn = null;
+  const AUD_HTML = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>宙斯・觀眾畫面</title><style>'
+    + 'html,body{margin:0;height:100%;background:#fff;overflow:hidden}html:fullscreen{cursor:none}'
+    + '.cam{position:absolute;inset:0;visibility:hidden}.cam.on{visibility:visible}'
+    + 'video{width:100%;height:100%;object-fit:contain;display:block;background:#fff}'
+    + '#sub{position:absolute;z-index:2;left:50%;bottom:3%;transform:translateX(-50%);max-width:92%;padding:4px 14px;border-radius:10px;background:#0009;color:#fff;font-family:"Noto Sans TC",system-ui,sans-serif;font-size:clamp(14px,1.8vw,34px);line-height:1.35;text-align:center;font-weight:600;white-space:nowrap;overflow:hidden;display:none}#sub.on{display:block}'
+    + '#tip{position:absolute;z-index:3;top:12px;left:50%;transform:translateX(-50%);font:15px system-ui,sans-serif;color:#555;background:#eee;padding:6px 14px;border-radius:10px}'
+    + '</style></head><body>'
+    + '<div class="cam on" id="c-zeus"><video id="v-zeus" autoplay playsinline muted></video></div>'
+    + '<div class="cam" id="c-elena"><video id="v-elena" autoplay playsinline muted></video></div>'
+    + '<div id="sub"></div><div id="tip">把這個視窗拖到投影幕，在畫面上按兩下就全螢幕（再按兩下或 Esc 退出）</div></body></html>';
+  function audIdle(){ aud = null; $('audBtn').textContent = '觀眾視窗'; $('audBtn').classList.remove('hot'); }
+  function openAud(){
+    if(aud && !aud.closed){ aud.close(); audIdle(); add('sys','觀眾視窗關了'); return; }
+    aud = window.open('', 'zeus_audience', 'width=1280,height=720');
+    if(!aud){ add('err','觀眾視窗被擋住了：請在 Chrome 網址列右邊允許這個網站「彈出式視窗」'); return; }
+    const d = aud.document; d.open(); d.write(AUD_HTML); d.close();
+    audSub = null; audOn = null;
+    d.addEventListener('dblclick', () => { d.fullscreenElement ? d.exitFullscreen() : d.documentElement.requestFullscreen().catch(() => {}); });
+    // 在觀眾視窗上按快速鍵（空白鍵、1、2、D、Esc…）也一樣有效
+    d.addEventListener('keydown', e => { if(e.key === 'F11' || e.key === 'F5') return; e.preventDefault(); document.dispatchEvent(new KeyboardEvent('keydown', { key:e.key, repeat:e.repeat })); });
+    setTimeout(() => { try{ const tp = d.getElementById('tip'); tp && tp.remove(); }catch(e){} }, 12000);
+    $('audBtn').textContent = '關觀眾視窗'; $('audBtn').classList.add('hot');
+    add('sys','觀眾視窗開了：拖到投影幕，在畫面上按兩下全螢幕。這個視窗留在筆電當控制台。');
+    audSync();
+  }
+  function audSync(){
+    if(!aud) return;
+    if(aud.closed){ audIdle(); return; }
+    try{
+      const d = aud.document;
+      WHO.forEach(w => {
+        const v = d.getElementById('v-'+w), c = d.getElementById('c-'+w); if(!v || !c) return;
+        const src = $('vid-'+w).srcObject || null;
+        if(v.srcObject !== src){ v.srcObject = src; if(src) v.play().catch(() => {}); }
+        c.classList.toggle('on', $('cam-'+w).classList.contains('on'));
+      });
+      const s = $('sub'), e = d.getElementById('sub'); if(!e) return;
+      const on = s.classList.contains('on'), txt = s.textContent;
+      if(txt === audSub && on === audOn) return;
+      audSub = txt; audOn = on;
+      e.textContent = txt; e.style.fontSize = ''; e.classList.toggle('on', on);
+      if(on){ let fs = parseFloat(aud.getComputedStyle(e).fontSize); while(e.scrollWidth > e.clientWidth + 1 && fs > 10){ fs -= 1; e.style.fontSize = fs + 'px'; } }
+    }catch(err){}
+  }
+  setInterval(audSync, 250);
+  $('audBtn').onclick = openAud;
+  window.addEventListener('beforeunload', () => { try{ aud && aud.close(); }catch(e){} });
+
   async function boot(){
     try{ const s = await run('status'); hasVoice = s.voice; if(!s.face) $('faceBtn').style.display='none'; $('gate').style.display='none'; }
     catch(e){ if(e.message!=='密碼不對') add('err','連不上後台：'+e.message); }
